@@ -3,7 +3,7 @@
 import { useSafeLayoutEffect } from "@ariakit/react-utils";
 import { getDocument, getWindow, chain, isApple, isMac } from "@ariakit/utils";
 import { useEffect } from "react";
-import { assignStyle, setCSSProperty } from "./orchestrate.ts";
+import { setCSSProperty } from "./orchestrate.ts";
 import { useRootDialog } from "./use-root-dialog.ts";
 
 // Only iOS doesn't respect `overflow: hidden` on document.body.
@@ -30,7 +30,7 @@ function getPaddingProperty(documentElement: HTMLElement) {
   // RTL <body> scrollbar
   const documentLeft = documentElement.getBoundingClientRect().left;
   const scrollbarX = Math.round(documentLeft) + documentElement.scrollLeft;
-  return scrollbarX ? "paddingLeft" : "paddingRight";
+  return scrollbarX ? "padding-left" : "padding-right";
 }
 
 export function usePreventBodyScroll(
@@ -93,13 +93,14 @@ export function usePreventBodyScroll(
         if (!htmlScrolls) return restoreStyle;
         return chain(restoreStyle, hideHtmlOverflow());
       };
+      // Hide the body overflow through the same per-property helper so the
+      // restore keeps unrelated inline styles the page may set while open.
+      const hideBodyOverflow = () => setCSSProperty(body, "overflow", "hidden");
       // Without a space-consuming scrollbar (overlay scrollbars, page that
       // doesn't overflow), hiding the overflow can't shift the layout, so no
       // compensation is needed.
       if (!hasGutter && !scrollbarWidth) {
-        return withHiddenHtmlOverflow(
-          assignStyle(body, { overflow: "hidden" }),
-        );
+        return withHiddenHtmlOverflow(hideBodyOverflow());
       }
       // Reserve viewport scrollbar space on `html` so in-flow and fixed content
       // do not shift. Mutate only owned properties so unrelated styles survive.
@@ -117,6 +118,7 @@ export function usePreventBodyScroll(
       // compensate the removed scrollbar with body padding and expose
       // --scrollbar-width so userland position: fixed elements can compensate
       // too.
+      const paddingProperty = getPaddingProperty(documentElement);
       return withHiddenHtmlOverflow(
         chain(
           setCSSProperty(
@@ -124,10 +126,8 @@ export function usePreventBodyScroll(
             "--scrollbar-width",
             `${scrollbarWidth}px`,
           ),
-          assignStyle(body, {
-            overflow: "hidden",
-            [getPaddingProperty(documentElement)]: `${scrollbarWidth}px`,
-          }),
+          hideBodyOverflow(),
+          setCSSProperty(body, paddingProperty, `${scrollbarWidth}px`),
         ),
       );
     };
@@ -139,15 +139,20 @@ export function usePreventBodyScroll(
       // iOS 12 does not support `visuaViewport`.
       const offsetLeft = visualViewport?.offsetLeft ?? 0;
       const offsetTop = visualViewport?.offsetTop ?? 0;
+      const paddingProperty = getPaddingProperty(documentElement);
 
-      const restoreStyle = assignStyle(body, {
-        position: "fixed",
-        overflow: "hidden",
-        top: `${-(scrollY - Math.floor(offsetTop))}px`,
-        left: `${-(scrollX - Math.floor(offsetLeft))}px`,
-        right: "0",
-        [getPaddingProperty(documentElement)]: `${scrollbarWidth}px`,
-      });
+      const restoreStyle = chain(
+        setCSSProperty(body, "position", "fixed"),
+        setCSSProperty(body, "overflow", "hidden"),
+        setCSSProperty(body, "top", `${-(scrollY - Math.floor(offsetTop))}px`),
+        setCSSProperty(
+          body,
+          "left",
+          `${-(scrollX - Math.floor(offsetLeft))}px`,
+        ),
+        setCSSProperty(body, "right", "0"),
+        setCSSProperty(body, paddingProperty, `${scrollbarWidth}px`),
+      );
 
       return () => {
         restoreStyle();
